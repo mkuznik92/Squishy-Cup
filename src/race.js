@@ -2,6 +2,9 @@ import { mountMatchPause } from './match-pause.js';
 import { createRace, idleDrive, stepTime } from './race-physics.js';
 import { raceField } from './race-tracks.js';
 
+import { isometricProjection, paintDeck } from './isometric.js';
+import { mountRaceModels } from './race-models.js';
+
 const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
 const environments = {
   arcade: { ground: ['#a18ceb', '#6753a9'], road: ['#42376e', '#352b5e'], canopy: '#90e1c4', crate: '#f0a680', curb: '#c4b5ff' },
@@ -66,7 +69,7 @@ function drawCheckpoint(ctx, gate, width, number, colors) {
   }
 }
 
-function paintCourse(ctx, track, style) {
+function paintCourse(ctx, track, style, drawObstacles) {
   const { width, height } = raceField;
   const palette = environments[style.id];
   const ground = ctx.createLinearGradient(0, 0, width * .8, height);
@@ -107,10 +110,10 @@ function paintCourse(ctx, track, style) {
   }
   ctx.restore();
 
-  track.obstacles.forEach(obstacle => drawProp(ctx, obstacle, palette));
+  if (drawObstacles) track.obstacles.forEach(obstacle => drawProp(ctx, obstacle, palette));
 }
 
-function drawCar(ctx, car, color, index, motion) {
+function drawCar(ctx, car, color, motion, model) {
   const { x, y, angle, speed, boosting, onRoad, impact } = car;
   ctx.save();
   ctx.translate(x, y);
@@ -129,37 +132,37 @@ function drawCar(ctx, car, color, index, motion) {
     rounded(ctx, -26, -3, 10, 6, 3, '#fff2a1');
   }
   rounded(ctx, -20 + 4, -11 + 4, 40, 22, 6, '#100d2280');
-  for (const axle of [-12, 11]) {
-    for (const side of [-1, 1]) rounded(ctx, axle - 4, side * 10 - 2, 8, 5, 2, '#181625');
+  if (!model) {
+    for (const axle of [-12, 11]) {
+      for (const side of [-1, 1]) rounded(ctx, axle - 4, side * 10 - 2, 8, 5, 2, '#181625');
+    }
+    rounded(ctx, -20, -10, 40, 20, 6, color);
+    rounded(ctx, -7, -7, 17, 14, 4, '#242038');
+    rounded(ctx, 5, -6, 5, 12, 2, '#a3c6e7');
+    rounded(ctx, -15, -6, 7, 12, 2, '#fffbf460');
+    rounded(ctx, 17, -7, 3, 4, 1, '#fff6c2');
+    rounded(ctx, 17, 3, 3, 4, 1, '#fff6c2');
+    rounded(ctx, -20, -7, 3, 4, 1, '#ff7281');
+    rounded(ctx, -20, 3, 3, 4, 1, '#ff7281');
   }
-  rounded(ctx, -20, -10, 40, 20, 6, color);
-  rounded(ctx, -7, -7, 17, 14, 4, '#242038');
-  rounded(ctx, 5, -6, 5, 12, 2, '#a3c6e7');
-  rounded(ctx, -15, -6, 7, 12, 2, '#fffbf460');
-  rounded(ctx, 17, -7, 3, 4, 1, '#fff6c2');
-  rounded(ctx, 17, 3, 3, 4, 1, '#fff6c2');
-  rounded(ctx, -20, -7, 3, 4, 1, '#ff7281');
-  rounded(ctx, -20, 3, 3, 4, 1, '#ff7281');
   if (impact > 0) {
     ctx.globalAlpha = impact * 3;
     rounded(ctx, -22, -13, 43, 26, 6, '#fff4af69');
   }
   ctx.restore();
-  ctx.font = '800 13px system-ui';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#21182ddb';
-  rounded(ctx, x - 12, y - 28, 24, 15, 5, '#21182ddb');
-  ctx.fillStyle = '#fff7fa';
-  ctx.fillText(`P${index + 1}`, x, y - 16);
+
 }
 
 export function mountRace(root, { players, track, style, developer, onFinish }) {
   const { state, step } = createRace(track);
-  const surface = root.querySelector('canvas').getContext('2d');
+  const board = root.querySelector('.race-stage');
+  const surface = board.querySelector('canvas').getContext('2d');
+  const projection = isometricProjection(raceField.width, raceField.height);
+  const models = mountRaceModels(board, track, style, environments[style.id], projection);
   const course = document.createElement('canvas');
   course.width = raceField.width;
   course.height = raceField.height;
-  paintCourse(course.getContext('2d'), track, style);
+  paintCourse(course.getContext('2d'), track, style, !models);
   const hud = [...root.querySelectorAll('[data-race-driver]')];
   const countdown = root.querySelector('[data-race-countdown]');
   const keys = new Set();
@@ -186,13 +189,17 @@ export function mountRace(root, { players, track, style, developer, onFinish }) 
   }));
 
   function render() {
+    surface.clearRect(0, 0, raceField.width, raceField.height);
+    paintDeck(surface, projection, style, 22);
+    surface.save();
+    projection.transform(surface);
     surface.drawImage(course, 0, 0);
     for (let number = 1; number <= track.checkpointCount; number++) {
       const colors = style.players.filter((_, index) => state.cars[index].gate === number);
       drawCheckpoint(surface, track.gates[number], track.width, number, colors);
     }
     state.cars.forEach((car, index) => {
-      drawCar(surface, car, style.players[index], index, !motion.matches);
+      drawCar(surface, car, style.players[index], !motion.matches, models);
       const { lap, meter, percent, terrain, place, checkpoint } = displays[index];
       const lapText = `${car.lap} / ${raceField.laps}`;
       const charge = Math.round(car.nitro * 100);
@@ -209,6 +216,16 @@ export function mountRace(root, { players, track, style, developer, onFinish }) 
       const terrainText = car.missedGate ? 'Wróć do checkpointu' : car.boosting ? 'Turbo' : !car.onRoad ? 'Poza trasą' : '';
       if (terrain.textContent !== terrainText) terrain.textContent = terrainText;
     });
+    surface.restore();
+    state.cars.forEach((car, index) => {
+      const spot = projection.point(car.x, car.y);
+      rounded(surface, spot.x - 12, spot.y - 32, 24, 15, 5, '#21182ddb');
+      surface.fillStyle = '#fff7fa';
+      surface.font = '800 13px system-ui';
+      surface.textAlign = 'center';
+      surface.fillText(`P${index + 1}`, spot.x, spot.y - 20);
+    });
+    models?.draw(state.cars);
     const text = state.countdown ? String(Math.ceil(state.countdown)) : state.elapsed < .65 ? 'START!' : '';
     if (countdown.textContent !== text) countdown.textContent = text;
   }
@@ -282,6 +299,7 @@ export function mountRace(root, { players, track, style, developer, onFinish }) 
       cancelAnimationFrame(frameId);
       events.abort();
       pauseMenu.dispose();
+      models?.dispose();
     },
   };
 }

@@ -18,25 +18,36 @@ export const platformMaps = arenaMaps.map(([name, boxes]) => ({
 }));
 
 function runner(x, y, index) {
-  return { x, y, vx: 0, vy: 0, index, grounded: false, face: index ? -1 : 1, stun: 0, swing: 0, cool: 0, invulnerable: 0 };
+  return { x, y, vx: 0, vy: 0, index, grounded: false, support: null, dropping: null, downHeld: false, face: index ? -1 : 1, stun: 0, swing: 0, cool: 0, invulnerable: 0 };
 }
 
-function land(boxes, x, from, to, radius) {
+function land(boxes, x, from, to, radius, ignored = null) {
   if (to < from) return null;
   let hit = null;
   for (const box of boxes) {
-    if (from <= box.y + 1 && to >= box.y && x + radius > box.x && x - radius < box.x + box.w && (!hit || box.y < hit.y)) hit = box;
+    if (box !== ignored && from <= box.y + 1 && to >= box.y && x + radius > box.x && x - radius < box.x + box.w && (!hit || box.y < hit.y)) hit = box;
   }
   return hit;
 }
 
-function move(player, keys, dt, boxes, walls = []) {
+function move(player, keys, dt, boxes, walls = [], speed = 320) {
   player.stun = Math.max(0, player.stun - dt);
   player.cool = Math.max(0, player.cool - dt);
   player.swing = Math.max(0, player.swing - dt);
   player.invulnerable = Math.max(0, player.invulnerable - dt);
+  const down = keys.y > .55;
+  if (!down) player.downHeld = false;
+  else if (!player.downHeld && player.grounded && player.support) {
+    player.downHeld = true;
+    if (!player.support.solid) {
+      player.dropping = player.support;
+      player.grounded = false;
+      player.vy = Math.max(player.vy, 66);
+    }
+  }
+  if (player.dropping && player.y > player.dropping.y + 2) player.dropping = null;
   if (!player.stun) {
-    player.vx = approach(player.vx, keys.x * 320, (player.grounded ? 2090 : 1220) * dt);
+    player.vx = approach(player.vx, keys.x * speed, (player.grounded ? 2090 : 1220) * dt);
     if (Math.abs(keys.x) > .12) player.face = Math.sign(keys.x);
     if (keys.action && player.grounded) player.vy = -585;
   }
@@ -59,7 +70,8 @@ function move(player, keys, dt, boxes, walls = []) {
     player.y = ceiling.y + ceiling.h + 54;
     player.vy = 0;
   }
-  const collision = land(boxes, player.x, player.y, player.y + player.vy * dt, 15);
+  const collision = land(boxes, player.x, player.y, player.y + player.vy * dt, 15, player.dropping);
+  player.support = collision;
   player.grounded = Boolean(collision);
   if (collision) {
     player.y = collision.y;
@@ -120,7 +132,7 @@ function fightLayout(random) {
   const walls = placements.map((x, i) => {
     const floor = boxes.filter(box => x >= box.x && x <= box.x + box.w).sort((a, b) => b.y - a.y)[0];
     const h = 63 + (index + i) % 3 * 11;
-    return floor ? { x, y: floor.y - h, w: 25, h } : null;
+    return floor ? { x, y: floor.y - h, w: 25, h, solid: true } : null;
   }).filter(Boolean);
   return { name: base.name, boxes, walls };
 }
@@ -449,7 +461,7 @@ export function createHill({ random = Math.random } = {}) {
 }
 
 export function createBlocks({ random = Math.random } = {}) {
-  const ground = { x: 27, y: 501, w: 1046, h: 19 };
+  const ground = { x: 27, y: 501, w: 1046, h: 19, solid: true };
   const makeRound = () => ({
     players: [runner(390, ground.y, 0), runner(710, ground.y, 1)],
     time: 0, dropIn: .85, water: 602, blocks: [], warning: null, wait: 0, roundWinner: null,
@@ -481,19 +493,15 @@ export function createBlocks({ random = Math.random } = {}) {
           state.dropIn = Math.max(.18, .83 - state.time * .012);
         }
       }
-      const floorY = Math.min(ground.y, state.water);
-      const settled = state.blocks.filter(block => block.settled && block.y < floorY);
-      const floors = [{ ...ground, y: floorY }, ...settled];
+      const settled = state.blocks.filter(block => block.settled && block.y < state.water);
+      const floors = [ground, ...settled];
       const lost = [false, false];
       state.players.forEach((player, i) => {
         const opponent = state.players[1 - i];
-        if (player.y >= floorY) {
-          player.y = floorY;
-          if (player.vy >= 0) player.grounded = true;
-        }
         const previousY = player.y;
         move(player, input[i], dt, floors, settled);
         player.x = clamp(player.x, 33, field.width - 33);
+        lost[i] = previousY >= state.water || player.y >= state.water;
         if (Math.abs(opponent.x - player.x) < 27 && previousY <= opponent.y - 46 && player.y >= opponent.y - 46) {
           player.y = opponent.y - 47;
           player.vy = -280;
@@ -563,6 +571,105 @@ export function createBlocks({ random = Math.random } = {}) {
         text(ctx, '↓', state.warning.x + state.warning.w / 2, 24, '#ffe2ac', 27);
       }
       state.players.forEach((player, index) => avatar(ctx, player, kits[index], { time: state.time }));
+    },
+  };
+}
+
+export function createPotato({ random = Math.random } = {}) {
+  const carrier = random() < .5 ? 0 : 1;
+  const map = randomItem(platformMaps, random);
+  const start = spawns(map.boxes);
+  const resetPlayers = () => start.map(player => ({ ...player }));
+  const fuseDuration = () => 10 + 10 * random();
+  const total = fuseDuration();
+  const state = { time: 0, players: resetPlayers(), carrier, fuse: total, total, lock: .65, points: [0, 0], burst: 0, handoff: 0, result: null };
+  return {
+    state,
+    step(dt, input) {
+      if (state.result) return;
+      state.time += dt;
+      state.handoff = Math.max(0, state.handoff - dt);
+      if (state.burst > 0) {
+        state.burst = Math.max(0, state.burst - dt);
+        if (!state.burst) {
+          state.players = resetPlayers();
+          state.total = fuseDuration();
+          state.fuse = state.total;
+          state.lock = .65;
+        }
+        return;
+      }
+      state.lock = Math.max(0, state.lock - dt);
+      state.players.forEach((player, i) => {
+        move(player, input[i], dt, map.boxes, [], state.carrier === i ? 350 : 310);
+        if (fallen(player)) Object.assign(player, start[i]);
+      });
+      const [a, b] = state.players;
+      const touches = Math.abs(a.x - b.x) < 38 && Math.abs(a.y - b.y) < 44;
+      crowd(a, b);
+      if (touches && !state.lock) {
+        state.carrier = 1 - state.carrier;
+        state.lock = .75;
+        state.handoff = .36;
+      }
+      state.fuse -= dt;
+      if (state.fuse <= 0) {
+        const winner = 1 - state.carrier;
+        if (++state.points[winner] >= 5) state.result = versus(winner, state.points, 'Punkty');
+        else state.burst = .52;
+      }
+    },
+    hud() {
+      return { label: `${map.name} · Do 5 punktów`, status: state.burst ? 'BUM!' : '', players: state.points.map((score, i) => ({ score, detail: i === state.carrier ? 'Ma bombę' : 'Ucieka' })) };
+    },
+    draw(ctx, style, kits, motion) {
+      paintArena(ctx, style, map.boxes, state.players, kits, state.time);
+      const player = state.players[state.carrier];
+      const x = player.x;
+      const y = player.y - 77;
+      if (state.burst) {
+        const progress = 1 - state.burst / .52;
+        ctx.globalAlpha = 1 - progress;
+        circle(ctx, x, y + 18, 30 + progress * 77, '#ff9468a8');
+        circle(ctx, x, y + 18, 22 + progress * 51, '#ffe49a');
+        for (let i = 0; i < 12; i++) {
+          const angle = i * Math.PI / 6;
+          const distance = (motion ? 36 + progress * (66 + i % 3 * 13) : 48);
+          circle(ctx, x + Math.cos(angle) * distance, y + 18 + Math.sin(angle) * distance, 5 + i % 4, i % 2 ? '#f5ae72' : '#fff3b7');
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        const remaining = clamp(state.fuse / state.total, 0, 1);
+        const urgency = (1 - remaining) ** 2;
+        const pulse = motion ? Math.abs(Math.sin(state.time * (4 + 19 * urgency))) : .42;
+        const radius = 13 + pulse * (1 + urgency * 3);
+        if (state.handoff > 0) {
+          ctx.globalAlpha = state.handoff * 2;
+          circle(ctx, x, y, 35 - state.handoff * 43, '#fff3a7');
+          ctx.globalAlpha = 1;
+        }
+        circle(ctx, x, y, radius + 4 + pulse * 8 * urgency, urgency > .65 ? '#ff725fb0' : '#ffba7560');
+        circle(ctx, x, y, radius, '#2b203c');
+        circle(ctx, x - 4, y - 4, 4, urgency > .65 ? '#ffa570' : '#aa90bc');
+        line(ctx, x + 5, y - 10, x + 10, y - 16, 5, '#d78761');
+        const sparkX = x + 10 + 29 * remaining;
+        const sparkY = y - 16 - 16 * remaining;
+        ctx.strokeStyle = '#ffd792';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(x + 10, y - 16);
+        ctx.quadraticCurveTo(x + 10 + 6 * remaining, y - 12 - 23 * remaining, sparkX, sparkY);
+        ctx.stroke();
+        circle(ctx, sparkX, sparkY, 2 + pulse * 3, '#fff3a3');
+        if (motion) {
+          for (let i = 1; i < 4; i++) {
+            const spread = ((state.time * (20 + 30 * urgency) + i * 7) % 17);
+            ctx.globalAlpha = 1 - spread / 18;
+            circle(ctx, sparkX + Math.sin(i * 3) * spread * .58, sparkY - spread, 1.5, '#ff9d67');
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
     },
   };
 }

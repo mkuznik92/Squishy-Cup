@@ -2,8 +2,11 @@ import { mountPreview } from './characters.js';
 import { mountMatchPause } from './match-pause.js';
 import { createPong, field } from './pong-physics.js';
 
+import { isometricProjection, paintDeck } from './isometric.js';
+
 const stepTime = 1 / 120;
 const strideDistance = 165;
+const projection = isometricProjection(field.width, field.height);
 const paddleHandleX = index => field.paddleX[index] + (index === 0 ? -15 : 15);
 const movementKeys = new Set(['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS']);
 
@@ -18,6 +21,9 @@ function drawCourt(ctx, model, style) {
   const { width, height, paddleX, paddleWidth, paddleHeight, ballRadius } = field;
   const { ball, paddles, serveTime } = model;
   ctx.clearRect(0, 0, width, height);
+  paintDeck(ctx, projection, style);
+  ctx.save();
+  projection.transform(ctx);
   rounded(ctx, 3, 5, width - 6, height - 7, 26, style.edge);
   rounded(ctx, 10, 10, width - 20, height - 24, 21, style.arena);
 
@@ -48,6 +54,10 @@ function drawCourt(ctx, model, style) {
   ctx.stroke();
   ctx.restore();
 
+  ctx.restore();
+  ctx.save();
+  ctx.translate(0, -7);
+  projection.transform(ctx);
   paddles.forEach(({ y }, index) => {
     const x = paddleX[index];
     const color = style.players[index];
@@ -60,7 +70,13 @@ function drawCourt(ctx, model, style) {
     ctx.restore();
   });
 
+  ctx.restore();
+  const spot = projection.point(ball.x, ball.y);
   ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(spot.x, spot.y, ballRadius * .85, ballRadius * .36, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#21183580';
+  ctx.fill();
   if (style.id === 'neon') {
     ctx.shadowColor = style.ball;
     ctx.shadowBlur = 17;
@@ -68,7 +84,11 @@ function drawCourt(ctx, model, style) {
   ctx.globalAlpha = serveTime ? .72 : 1;
   ctx.fillStyle = style.ball;
   ctx.beginPath();
-  ctx.arc(ball.x, ball.y, ballRadius, 0, Math.PI * 2);
+  ctx.arc(spot.x, spot.y - 7, ballRadius * .78, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff8df';
+  ctx.beginPath();
+  ctx.arc(spot.x - 2, spot.y - 10, 2.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -79,7 +99,6 @@ export function mountPong(root, { players, style, developer, onFinish }) {
   const ctx = court.getContext('2d');
   const models = [...root.querySelectorAll('.pong-model')];
   const previews = models.map((model, index) => {
-    model.style.left = `${100 * paddleHandleX(index) / field.width}%`;
     return mountPreview(model, { ...players[index], color: style.players[index] }, {
       stage: false, angle: index === 0 ? .98 : -.46, pongSide: index === 0 ? 1 : -1,
     });
@@ -105,7 +124,9 @@ export function mountPong(root, { players, style, developer, onFinish }) {
       const runner = runners[index];
       runner.phase += (paddle.y - runner.y) / strideDistance * Math.PI * 2;
       runner.y = paddle.y;
-      models[index].style.top = `${100 * paddle.y / field.height}%`;
+      const handle = projection.point(paddleHandleX(index), paddle.y);
+      models[index].style.left = `${100 * handle.x / field.width}%`;
+      models[index].style.top = `${100 * (handle.y - 7) / field.height}%`;
       previews[index].setRunPose(runner.phase, paddle.velocity / field.paddleSpeed);
       const points = String(state.score[index]);
       if (scores[index].textContent !== points) scores[index].textContent = points;

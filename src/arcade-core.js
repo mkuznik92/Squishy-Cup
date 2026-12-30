@@ -58,7 +58,44 @@ export function makeBackdrop(style, variant = 'platform') {
   return bg;
 }
 
+const laneProjections = new WeakMap();
+
+export function projectPlatforms(ctx, projection) {
+  laneProjections.set(ctx, projection);
+}
+
+function projectedPlatform(ctx, box, style, lens) {
+  const a = lens.point(box.x, box.y);
+  const b = lens.point(box.x + box.w, box.y);
+  const depth = box.h > 35 ? 9 : 13;
+  const thickness = Math.max(box.h > 35 ? 14 : 8, lens.point(0, box.h).y - lens.point(0, 0).y);
+  const shift = (p, x, y) => ({ x: p.x + x, y: p.y + y });
+  const aBack = shift(a, depth, -depth * .55);
+  const bBack = shift(b, depth, -depth * .55);
+  const aFront = shift(a, -depth, depth * .55);
+  const bFront = shift(b, -depth, depth * .55);
+  const down = p => shift(p, 0, thickness);
+  function face(points, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    points.forEach(({ x, y }, i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.save();
+  ctx.resetTransform();
+  face([shift(aFront, 2, 5), shift(bFront, 2, 5), shift(down(bFront), 2, 5), shift(down(aFront), 2, 5)], '#20162b54');
+  face([aFront, bFront, down(bFront), down(aFront)], style.edge);
+  face([bFront, bBack, down(bBack), down(bFront)], '#241a37b0');
+  face([aBack, bBack, bFront, aFront], style.arena);
+  line(ctx, aFront.x, aFront.y, bFront.x, bFront.y, 3, style.line);
+  line(ctx, aBack.x, aBack.y, bBack.x, bBack.y, 2, '#fff8ef61');
+  ctx.restore();
+}
+
 export function platform(ctx, box, style) {
+  const lens = laneProjections.get(ctx);
+  if (lens) return projectedPlatform(ctx, box, style, lens);
   const depth = Math.min(12, Math.max(5, box.h * .6));
   rounded(ctx, box.x + 5, box.y + 8, box.w, box.h + depth, 7, '#21172e55');
   rounded(ctx, box.x, box.y - 2, box.w, box.h + depth, 7, style.edge);

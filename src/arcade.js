@@ -1,29 +1,31 @@
-import { collectAvatars, field, idleArcade, makeBackdrop } from './arcade-core.js';
-import { createBlocks, createFight, createHill } from './arcade-platform.js';
+import { collectAvatars, field, idleArcade, makeBackdrop, projectPlatforms } from './arcade-core.js';
+import { createBlocks, createFight, createHill, createPotato } from './arcade-platform.js';
 import { createSquash, createVolleyball } from './arcade-sports.js';
-import { createLights, createPaint, createPotato, createSumo, createTug } from './arcade-arena.js';
+import { createLights, createPaint, createSumo, createTug } from './arcade-arena.js';
 import { mountArcadeModels } from './characters.js';
+import { isometricProjection, paintDeck } from './isometric.js';
 import { mountMatchPause } from './match-pause.js';
 
 const motionKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
 const buttonKeys = { Space: 'action', KeyF: 'attack', ShiftLeft: 'dash', ShiftRight: 'dash' };
 const buttons = ['action', 'attack', 'dash'];
 const jump = { pad: 'A', key: 'Spacja', label: 'Skok' };
+const drop = { pad: '↓', key: '↓', label: 'Zejdź z platformy' };
 const attack = { pad: 'X', key: 'F', label: 'Atak' };
 const dash = { pad: 'RB', key: 'Shift', label: 'Szarża' };
 const pull = { pad: 'A', key: 'Spacja', label: 'Ciągnij' };
 
 export const arcadeGames = [
-  { id: 'fight', name: 'Sticky Fight', short: 'Walka', create: createFight, buttons: [jump, attack] },
+  { id: 'fight', name: 'Sticky Fight', short: 'Walka', create: createFight, buttons: [jump, drop, attack] },
   { id: 'volleyball', name: 'Blobby Volleyball', short: 'Siatka', create: createVolleyball, buttons: [jump, { ...attack, label: 'Zagrywka' }] },
   { id: 'squash', name: 'Squash', create: createSquash, buttons: [] },
   { id: 'sumo', name: 'Sumo na lodzie', short: 'Sumo', create: createSumo, buttons: [dash], top: true },
-  { id: 'potato', name: 'Gorący Ziemniak', short: 'Bomba', create: createPotato, buttons: [], top: true },
+  { id: 'potato', name: 'Gorący Ziemniak', short: 'Bomba', create: createPotato, buttons: [jump, drop] },
   { id: 'paint', name: 'Paint the Floor', short: 'Farba', create: createPaint, buttons: [], top: true },
   { id: 'lights', name: 'Red Light, Green Light', short: 'Światła', create: createLights, buttons: [] },
-  { id: 'blocks', name: 'Deszcz klocków', short: 'Klocki', create: createBlocks, buttons: [jump] },
+  { id: 'blocks', name: 'Deszcz klocków', short: 'Klocki', create: createBlocks, buttons: [jump, drop] },
   { id: 'tug', name: 'Tug of War', short: 'Lina', create: createTug, buttons: [pull], noMovement: true },
-  { id: 'hill', name: 'Król Wzgórza', short: 'Wzgórze', create: createHill, buttons: [jump, { ...attack, label: 'Odepchnij' }] },
+  { id: 'hill', name: 'Król Wzgórza', short: 'Wzgórze', create: createHill, buttons: [jump, drop, { ...attack, label: 'Odepchnij' }] },
 ];
 
 const stepTime = 1 / 120;
@@ -33,10 +35,15 @@ export function mountArcade(root, { mode, players, style, developer, onFinish })
   const kits = players.map((player, index) => ({ ...player, color: style.players[index] }));
   const bg = makeBackdrop(style, mode.top ? 'top' : 'platform');
   const board = root.querySelector('.arcade-field');
+  const projection = mode.id === 'squash' ? null : isometricProjection(field.width, field.height, mode.top ? 'ground' : 'lane');
   const ctx = board.querySelector('canvas').getContext('2d');
+  if (projection && !mode.top) projectPlatforms(ctx, projection);
   const models = mountArcadeModels(board, kits, { ...field, tilt: mode.top || mode.id === 'squash' ? .31 : .12 });
   const poses = [];
-  if (models) collectAvatars(ctx, (actor, kit, size, time) => poses.push({ actor, index: kits.indexOf(kit), size, time }));
+  if (models) collectAvatars(ctx, (actor, kit, size, time) => {
+    const point = projection?.point(actor.x, actor.y);
+    poses.push({ actor: point ? { ...actor, ...point } : actor, index: kits.indexOf(kit), size: projection ? size * .82 : size, time });
+  });
   const screens = [...root.querySelectorAll('[data-arcade-player]')].map((card, i) => {
     card.style.setProperty('--arcade-color', style.players[i]);
     card.querySelector('[data-arcade-name]').textContent = players[i].name;
@@ -65,7 +72,11 @@ export function mountArcade(root, { mode, players, style, developer, onFinish })
   function render() {
     ctx.drawImage(bg, 0, 0);
     poses.length = 0;
+    ctx.save();
+    if (projection && mode.top && mode.id !== 'sumo') paintDeck(ctx, projection, style);
+    projection?.transform(ctx);
     match.draw(ctx, style, kits, !motion.matches);
+    ctx.restore();
     models?.draw(poses, !motion.matches);
     const hud = match.hud();
     setText(label, [hud.label, style.name].filter(Boolean).join(' · '));
@@ -80,14 +91,16 @@ export function mountArcade(root, { mode, players, style, developer, onFinish })
   }
 
   function movement(index) {
-    const { x, y } = pads[index];
-    const aim = { aimX: pads[index].aimX ?? 0, aimY: pads[index].aimY ?? 0 };
-    if (!developer || index !== 0) return { x, y, ...aim };
-    return {
-      ...aim,
-      x: (Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'))) || x,
-      y: (Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'))) || y,
-    };
+    let { x, y } = pads[index];
+    const aim = projection
+      ? projection.movement(pads[index].aimX ?? 0, pads[index].aimY ?? 0)
+      : { x: pads[index].aimX ?? 0, y: pads[index].aimY ?? 0 };
+    if (developer && index === 0) {
+      x = (Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'))) || x;
+      y = (Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'))) || y;
+    }
+    const direction = mode.top && projection ? projection.movement(x, y) : { x, y };
+    return { ...direction, aimX: aim.x, aimY: aim.y };
   }
 
   function readStep(index) {

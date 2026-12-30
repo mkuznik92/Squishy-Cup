@@ -674,8 +674,8 @@ kbd:not(:first-child) { margin-left: 4px; }
 .pong-model {
   position: absolute;
   top: 50%;
-  width: 21%;
-  height: 25%;
+  width: 16%;
+  height: 18%;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
@@ -1006,3 +1006,5 @@ kbd:not(:first-child) { margin-left: 4px; }
   width: min(98cqw, calc(100cqh * 1100 / 590), 1750px);
 }
 .arcade-screen[data-arcade-mode="fight"] .arcade-hud { padding-block: 4px; }
+.race-stage > .race-models { position: absolute; inset: 0; pointer-events: none; }
+.race-countdown { z-index: 1; }
